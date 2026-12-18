@@ -1,3 +1,5 @@
+using System.IO;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -12,7 +14,36 @@ internal sealed record ServerInfo
     public SchedulePart? Schedule { get; init; }
     public SalePart? Sale { get; init; }
     public IReadOnlyList<NewsPost> News { get; init; } = [];
+    public ActivityPart? Activity { get; init; }
+    public IReadOnlyList<BoardPart> Leaderboards { get; init; } = [];
     public LinksPart? Links { get; init; }
+}
+
+internal sealed record ActivityPart
+{
+    public IReadOnlyList<double> Series { get; init; } = [];
+    public int Peak24h { get; init; }
+    public TodayPart? Today { get; init; }
+    public int Total { get; init; }
+}
+
+internal sealed record TodayPart
+{
+    public int Players { get; init; }
+    public int New { get; init; }
+}
+
+internal sealed record BoardPart
+{
+    public string Name { get; init; } = "";
+    public IReadOnlyList<BoardEntry> Top { get; init; } = [];
+}
+
+internal sealed record BoardEntry
+{
+    public string Name { get; init; } = "";
+    public string Value { get; init; } = "";
+    public string? Head { get; init; }
 }
 
 internal sealed record ServerPart

@@ -14,6 +14,9 @@ internal sealed record PluginOptions
     public int RestartHours { get; init; } = 3;
 
     public bool ShowSale { get; init; } = true;
+
+    /// <summary>Notch's own plain style for the tab and widget instead of the drawn UnstableMC look.</summary>
+    public bool ClassicLook { get; init; }
     public bool NotifyNews { get; init; } = true;
     public bool NotifyKoth { get; init; }
     public bool NotifyRestart { get; init; } = true;
@@ -39,6 +42,7 @@ internal sealed record PluginOptions
             ShowKoth = settings.Get("showKoth", d.ShowKoth),
             RestartHours = (int)Math.Clamp(settings.Get("restartHours", (double)d.RestartHours), 0, 24),
             ShowSale = settings.Get("showSale", d.ShowSale),
+            ClassicLook = settings.Get("classicLook", d.ClassicLook),
             NotifyNews = settings.Get("notifyNews", d.NotifyNews),
             NotifyKoth = settings.Get("notifyKoth", d.NotifyKoth),
             NotifyRestart = settings.Get("notifyRestart", d.NotifyRestart),
@@ -54,6 +58,7 @@ internal sealed record PluginOptions
         settings.Set("showKoth", o.ShowKoth);
         settings.Set("restartHours", o.RestartHours);
         settings.Set("showSale", o.ShowSale);
+        settings.Set("classicLook", o.ClassicLook);
         settings.Set("notifyNews", o.NotifyNews);
         settings.Set("notifyKoth", o.NotifyKoth);
         settings.Set("notifyRestart", o.NotifyRestart);
@@ -79,7 +84,7 @@ internal sealed record PluginOptions
         {
             if (OperatingSystem.IsWindows())
             {
-                settings.Set(KeyProtectedKey, Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(typed), Entropy, DataProtectionScope.CurrentUser)));
+                settings.Set(KeyProtectedKey, Protect(typed));
                 settings.Set(KeyKey, "");
                 log.Info("Encrypted the purchase alert key.");
             }
@@ -95,7 +100,7 @@ internal sealed record PluginOptions
 
         try
         {
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored), Entropy, DataProtectionScope.CurrentUser));
+            return Unprotect(stored);
         }
         catch (Exception e) when (e is CryptographicException or FormatException)
         {
@@ -104,4 +109,13 @@ internal sealed record PluginOptions
             return null;
         }
     }
+
+    // Separate, so nothing on the plain path needs the Windows-only encryption library.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static string Protect(string value) =>
+        Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), Entropy, DataProtectionScope.CurrentUser));
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static string Unprotect(string value) =>
+        Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(value), Entropy, DataProtectionScope.CurrentUser));
 }

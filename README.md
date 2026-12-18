@@ -19,7 +19,7 @@ In the pill, side by side whenever nothing else is using it:
 | Daily restart (07:00 UTC), from 3 hours before | `Restart 1h 20m` |
 | A store sale while it runs | `25% off store` |
 
-Click any of them for the **UnstableMC** tab: players, next KOTH, restart and sale in your own time zone, each server's state, the latest news posts (click one to read it), the Java and Bedrock addresses with copy buttons, and Store, Vote, Discord and Website buttons.
+Click any of them for the **UnstableMC** tab, drawn in the server's own colours: the player count with a 24-hour graph and the peak, who is online (with a purchase alert key), next KOTH, the restart, players and new players today, the sale, each server's state, the latest news (click one to read it), the top 3 of every leaderboard, the store's month against the goal and the latest purchases, plus Copy IP, Store, Vote, Discord and Website. **Classic look** in Settings switches the tab and widget back to Notch's plain style.
 
 It also adds a **UnstableMC** card on the Plugins tab, a widget for Home, and palette commands (copy the IP, open the store, vote, Discord, status).
 

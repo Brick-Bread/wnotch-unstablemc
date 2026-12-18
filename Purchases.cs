@@ -1,3 +1,5 @@
+using System.IO;
+using System.Net.Http;
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -15,6 +17,13 @@ internal sealed record PurchaseFeed
     public PurchaseTotals? Today { get; init; }
     public PurchaseTotals? Month { get; init; }
     public IReadOnlyList<Purchase> Orders { get; init; } = [];
+    public IReadOnlyList<OnlinePlayer> Online { get; init; } = [];
+}
+
+internal sealed record OnlinePlayer
+{
+    public string Name { get; init; } = "";
+    public string? Head { get; init; }
 }
 
 internal sealed record PurchaseTotals

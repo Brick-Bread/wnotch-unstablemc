@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Notch.Core.Activities;
 using Notch.Core.Plugins;
 using Activity = Notch.Core.Activities.Activity;
@@ -55,6 +56,14 @@ public sealed class UnstableMcPlugin : INotchPlugin
     private Timer? _renderTimer;
     private PurchaseAlerts? _purchases;
 
+    // The drawn tab and widget (Windows only). Typed object so nothing here needs WPF until they are made.
+    private Func<object>? _pageView;
+    private Func<object>? _widgetView;
+    private object? _pageDash;
+    private object? _widgetDash;
+    private DashboardModel? _model;
+    private byte[]? _logo;
+
     public void Start(IPluginHost host)
     {
         _host = host;
@@ -76,6 +85,16 @@ public sealed class UnstableMcPlugin : INotchPlugin
         _purchases.Start();
 
         RegisterPalette(host);
+        if (!_options.ClassicLook && OperatingSystem.IsWindows())
+        {
+            CreateViews(host);
+        }
+
+        _ = Task.Run(async () =>
+        {
+            _logo = await PurchaseClient.GetHeadAsync(Fallback.Site + "/favicon-32.png", _stop.Token).ConfigureAwait(false);
+            Guard(Render);
+        });
         Render();
 
         // Once, so it is clear the plugin is running even before anything shows in the pill.
@@ -240,7 +259,15 @@ public sealed class UnstableMcPlugin : INotchPlugin
             Clicked = () => host.Pages.Open(PageId),
         });
 
-        host.Pages.Set(BuildPage(host, s, now));
+        PluginPage page = BuildPage(host, s, now);
+        if (_pageView is not null)
+        {
+            _model = BuildModel(s, now);
+            page = page with { View = _pageView, Stats = [], Blocks = [], Status = page.Status };
+            PushModel(_model);
+        }
+
+        host.Pages.Set(page);
         RenderWidgets(s, now);
     }
 
@@ -249,7 +276,7 @@ public sealed class UnstableMcPlugin : INotchPlugin
         ServerPart? server = s.Info?.Server;
         bool offline = server is { Online: false } || (s.Info is null && s.Error is not null);
 
-        void Glance(string id, bool show, int order, string glyph, Func<string> title)
+        void Glance(string id, bool show, int order, string glyph, Func<string> title, byte[]? image = null)
         {
             if (!show)
             {
@@ -263,6 +290,7 @@ public sealed class UnstableMcPlugin : INotchPlugin
                 Tier = ActivityTier.Glance,
                 Title = title(),
                 Glyph = glyph,
+                Image = image,
                 Order = order,
                 OpensPage = PageId,
             });
@@ -271,7 +299,8 @@ public sealed class UnstableMcPlugin : INotchPlugin
         // Shows "Down" in place of the player count, whatever the players option says: that one matters.
         Glance("players", offline || (_options.ShowPlayers && server is not null), 10,
             offline ? GlyphWarning : GlyphPeople,
-            () => offline ? (s.Info is null ? "UnstableMC unreachable" : "UnstableMC down") : Format.Players(server!.Players));
+            () => offline ? (s.Info is null ? "UnstableMC unreachable" : "UnstableMC down") : Format.Players(server!.Players),
+            offline ? null : _logo);
 
         IReadOnlyList<string> down = s.Info?.Health?.Down ?? [];
         Glance("health", !offline && down.Count > 0, 11, GlyphWarning,
@@ -471,12 +500,14 @@ public sealed class UnstableMcPlugin : INotchPlugin
 
         foreach (PluginWidget widget in host.Widgets.Placed)
         {
-            host.Widgets.Show(widget.Id, new PluginWidgetContent
-            {
-                Title = "UnstableMC",
-                Blocks = blocks,
-                Clicked = () => host.Pages.Open(PageId),
-            });
+            host.Widgets.Show(widget.Id, _widgetView is not null
+                ? new PluginWidgetContent { Title = "", View = _widgetView }
+                : new PluginWidgetContent { Title = "UnstableMC", Blocks = blocks, Clicked = () => host.Pages.Open(PageId) });
+        }
+
+        if (_widgetView is not null)
+        {
+            PushModel(_model ?? BuildModel(s, now));
         }
     }
 
@@ -493,6 +524,111 @@ public sealed class UnstableMcPlugin : INotchPlugin
         Entry("discord", "UnstableMC Discord", "chat support", GlyphGlobe, () => OpenUrl(Take().Links.Discord));
         Entry("test-purchase", "Test UnstableMC purchase alert", "animation sale buy", "\uE7BF", () => _purchases?.Test());
         Entry("status", "UnstableMC server status", "uptime down", GlyphInfo, () => OpenUrl(Take().Links.Status));
+    }
+
+    // ---- The drawn tab and widget ---------------------------------------------------------------
+
+    private DashboardModel BuildModel(Snapshot s, DateTimeOffset now)
+    {
+        ServerInfo? info = s.Info;
+        PurchaseFeed? feed = _purchases?.Feed;
+        SalePart? sale = info?.Sale is { } x && x.Ends > now ? x : null;
+        DashStore? store = null;
+        if (feed is not null)
+        {
+            long goal = feed.Month?.GoalCents ?? 0;
+            store = new DashStore(
+                PurchaseAlerts.Money(feed.Today?.Cents ?? 0),
+                feed.Today?.Count ?? 0,
+                PurchaseAlerts.Money(feed.Month?.Cents ?? 0),
+                PurchaseAlerts.Money(goal),
+                goal > 0 ? (feed.Month?.Cents ?? 0) / (double)goal : 0,
+                [.. feed.Orders.Select(o => new DashPurchase(o.Buyer, o.What, o.AmountText, Format.Ago(o.CompletedAt, now), o.Head))]);
+        }
+
+        return new DashboardModel
+        {
+            Online = info?.Server?.Online,
+            Players = info?.Server?.Players ?? 0,
+            Series = info?.Activity?.Series ?? [],
+            Peak24h = info?.Activity?.Peak24h ?? 0,
+            TodayPlayers = info?.Activity?.Today?.Players ?? 0,
+            NewToday = info?.Activity?.Today?.New ?? 0,
+            TotalPlayers = info?.Activity?.Total ?? 0,
+            KothIn = Format.Until(s.Koth - now),
+            KothAt = Format.LocalTime(s.Koth, now),
+            RestartIn = Format.Until(s.Restart - now),
+            RestartAt = Format.LocalTime(s.Restart, now),
+            Sale = sale,
+            SaleLeft = sale is null ? null : Format.Until(sale.Ends - now),
+            Services = info?.Health?.Services ?? [],
+            News = [.. (info?.News ?? []).Select(n => new DashNews(n.Title, Format.Ago(n.Date, now), n.Preview, n.Url))],
+            Boards = [.. (info?.Leaderboards ?? []).Select(b => new DashBoard(b.Name, [.. b.Top.Select(t => new DashRow(t.Name, t.Value, t.Head))]))],
+            OnlineNow = [.. (feed?.Online ?? []).Select(p => new DashHead(p.Name, p.Head))],
+            Store = store,
+            Java = s.Links.Java,
+            Bedrock = s.Links.Bedrock,
+            Problem = s.Error ?? _purchases?.Problem,
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CreateViews(IPluginHost host)
+    {
+        var actions = new DashActions(
+            OpenUrl,
+            text => Copy(text, "Address copied"),
+            () => _purchases?.Test(),
+            () => host.Pages.Open(PageId));
+        _pageView = () =>
+        {
+            var view = new DashboardView(actions, compact: false);
+            _pageDash = view;
+            if (_model is not null)
+            {
+                view.Apply(_model);
+            }
+
+            return view.Element;
+        };
+        _widgetView = () =>
+        {
+            var view = new DashboardView(actions, compact: true);
+            _widgetDash = view;
+            if (_model is not null)
+            {
+                view.Apply(_model);
+            }
+
+            return view.Element;
+        };
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void PushModel(DashboardModel model)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        foreach (object? dash in new[] { _pageDash, _widgetDash })
+        {
+            if (dash is DashboardView view)
+            {
+                view.Element.Dispatcher.BeginInvoke(() =>
+                {
+                    try
+                    {
+                        view.Apply(model);
+                    }
+                    catch (Exception e)
+                    {
+                        _host?.Log.Error("Could not draw the UnstableMC view.", e);
+                    }
+                });
+            }
+        }
     }
 
     // ---- Small helpers --------------------------------------------------------------------------
