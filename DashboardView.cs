@@ -73,12 +73,19 @@ internal sealed class DashboardView
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         grid.Children.Add(Hero(m));
         UIElement tiles = Tiles(m);
         Grid.SetRow(tiles, 1);
         grid.Children.Add(tiles);
+        if (m.Owner.Count > 0)
+        {
+            UIElement owner = OwnerRow(m.Owner);
+            Grid.SetRow(owner, 2);
+            grid.Children.Add(owner);
+        }
 
         var columns = new Grid { Margin = new Thickness(0, 12, 0, 0) };
         for (int i = 0; i < 3; i++)
@@ -97,14 +104,30 @@ internal sealed class DashboardView
             AddColumn(columns, 2, "Servers", ServersPanel(m), "Status", () => _actions.OpenUrl(Fallback.Site + "/status"));
         }
 
-        Grid.SetRow(columns, 2);
+        Grid.SetRow(columns, 3);
         grid.Children.Add(columns);
         return grid;
     }
 
+    private static UIElement OwnerRow(IReadOnlyList<DashTile> tiles)
+    {
+        var row = new UniformGrid { Rows = 1, Margin = new Thickness(0, 12, 0, 0) };
+        for (int i = 0; i < tiles.Count; i++)
+        {
+            DashTile t = tiles[i];
+            Color value = t.Tone switch { "good" => OnlineGreen, "warn" => Amber, "bad" => Red, _ => Text };
+            FrameworkElement tile = Tile(t.Label, t.Value, t.Detail, Surface, value);
+            tile.Margin = new Thickness(i == 0 ? 0 : 6, 0, i == tiles.Count - 1 ? 0 : 6, 0);
+            tile.ToolTip = t.Detail;
+            row.Children.Add(tile);
+        }
+
+        return row;
+    }
+
     private UIElement Hero(DashboardModel m)
     {
-        var hero = new Grid { Height = 150 };
+        var hero = new Grid { Height = m.Owner.Count > 0 ? 136 : 150 };
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -415,6 +438,16 @@ internal sealed class DashboardView
         grid.Children.Add(graph);
 
         var chips = new WrapPanel();
+        foreach (DashTile t in m.Owner.Take(1))
+        {
+            chips.Children.Add(Chip(t.Value, Surface2, t.Tone == "bad" ? Red : OnlineGreen, null, margin: new Thickness(0, 0, 4, 4)));
+        }
+
+        if (m.Store is { } store)
+        {
+            chips.Children.Add(Chip($"{store.Today} today", Surface2, Text, null, margin: new Thickness(0, 0, 4, 4)));
+        }
+
         chips.Children.Add(Chip($"KOTH {m.KothIn}", Surface2, Text, null, margin: new Thickness(0, 0, 4, 0)));
         chips.Children.Add(Chip($"Restart {m.RestartAt}", Surface2, Text, null, margin: new Thickness(0, 0, 4, 0)));
         if (m.Sale is { } sale)

@@ -39,6 +39,11 @@ public sealed class UnstableMcPlugin : INotchPlugin
     private const string GlyphInfo = "";
     private const string GlyphCopy = "";
     private const string GlyphGlobe = "";
+    private const string GlyphSpeed = "\uEC4A";
+    private const string GlyphCart = "\uE7BF";
+    private const string GlyphMail = "\uE715";
+    private const string GlyphAddFriend = "\uE8FA";
+    private const string GlyphShield = "\uEA18";
 
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _stop = new();
@@ -63,6 +68,7 @@ public sealed class UnstableMcPlugin : INotchPlugin
     private object? _widgetDash;
     private DashboardModel? _model;
     private byte[]? _logo;
+    private bool _lagWarned;
 
     public void Start(IPluginHost host)
     {
@@ -306,15 +312,76 @@ public sealed class UnstableMcPlugin : INotchPlugin
         Glance("health", !offline && down.Count > 0, 11, GlyphWarning,
             () => down.Count == 1 ? $"{down[0]} down" : $"{down.Count} servers down");
 
-        Glance("koth", _options.ShowKoth && !offline, 20, GlyphFlag, () => $"KOTH {Format.Until(s.Koth - now)}");
+        // Owner mode needs the private feed; until it answers (or without a key) the player items show.
+        PurchaseFeed? feed = _purchases?.Feed;
+        bool owner = _options.PillMode == "Owner" && feed is not null;
+
+        // Player items.
+        Glance("koth", !owner && _options.ShowKoth && !offline, 20, GlyphFlag, () => $"KOTH {Format.Until(s.Koth - now)}");
 
         TimeSpan toRestart = s.Restart - now;
-        Glance("restart", _options.RestartHours > 0 && toRestart <= TimeSpan.FromHours(_options.RestartHours), 30, GlyphRestart,
+        Glance("restart", _options.RestartHours > 0 && toRestart <= TimeSpan.FromHours(owner ? Math.Min(1, _options.RestartHours) : _options.RestartHours), owner ? 60 : 30, GlyphRestart,
             () => $"Restart {Format.Until(toRestart)}");
 
         SalePart? sale = s.Info?.Sale;
-        Glance("sale", _options.ShowSale && sale is not null && sale.Ends > now, 40, GlyphTag,
+        Glance("sale", !owner && _options.ShowSale && sale is not null && sale.Ends > now, 40, GlyphTag,
             () => $"{sale!.Percent}% off store");
+
+        // Owner items, in order of how much they matter at a glance.
+        PerfPart? perf = feed?.Perf;
+        bool lagging = perf is { Running: true } && perf.Tps < 18;
+        Glance("tps", owner && perf is { Running: true }, 12, lagging ? GlyphWarning : GlyphSpeed,
+            () => lagging ? $"TPS {perf!.Tps:0.0}" : $"{perf!.Tps:0} TPS · {perf.Mspt:0} ms");
+
+        Glance("money", owner, 20, GlyphCart, () => $"{PurchaseAlerts.Money(feed!.Today?.Cents ?? 0)} today");
+
+        ModerationPart? mod = feed?.Moderation;
+        int waiting = (mod?.ReportsOpen ?? 0) + (mod?.ReportsClaimed ?? 0);
+        Glance("reports", owner && waiting > 0, 30, GlyphFlag, () => waiting == 1 ? "1 report" : $"{waiting} reports");
+        Glance("appeals", owner && mod is { AppealsOpen: > 0 }, 31, GlyphMail,
+            () => mod!.AppealsOpen == 1 ? "1 appeal" : $"{mod.AppealsOpen} appeals");
+
+        ActivityPart? activity = s.Info?.Activity;
+        Glance("new", owner && activity?.Today is not null, 40, GlyphAddFriend, () => $"{activity!.Today!.New:N0} new");
+
+        int staff = feed?.StaffOnline.Count ?? 0;
+        Glance("staff", owner, 50, GlyphShield, () => staff == 0 ? "No staff on" : staff == 1 ? "1 staff on" : $"{staff} staff on");
+
+        WarnOwner(host, feed);
+    }
+
+    /// <summary>Owner notices: each new report once, and main dropping under 15 TPS (again once it is back over 18).</summary>
+    private void WarnOwner(IPluginHost host, PurchaseFeed? feed)
+    {
+        if (feed is null)
+        {
+            return;
+        }
+
+        long newest = feed.Moderation?.LatestReports.Select(r => r.Id).DefaultIfEmpty(0).Max() ?? 0;
+        long seen = host.Settings.Get("lastReportId", 0L);
+        if (newest > seen)
+        {
+            host.Settings.Set("lastReportId", newest);
+            ReportPart? report = feed.Moderation!.LatestReports.FirstOrDefault(r => r.Id == newest);
+            if (seen > 0 && report is not null)
+            {
+                host.Shell.Notify($"Report: {report.Target.TrimStart('.')}", $"{report.Reason} · by {report.Reporter.TrimStart('.')}", GlyphFlag, GlowColor.Amber, TimeSpan.FromSeconds(7));
+            }
+        }
+
+        if (feed.Perf is { Running: true } perf)
+        {
+            if (perf.Tps < 15 && !_lagWarned)
+            {
+                _lagWarned = true;
+                host.Shell.Notify($"Main at {perf.Tps:0.0} TPS", $"{perf.Mspt:0} ms per tick", GlyphWarning, GlowColor.Red, TimeSpan.FromSeconds(7));
+            }
+            else if (perf.Tps >= 18)
+            {
+                _lagWarned = false;
+            }
+        }
     }
 
     /// <summary>One notice per KOTH / restart, when it comes within its warning time.</summary>
@@ -566,11 +633,39 @@ public sealed class UnstableMcPlugin : INotchPlugin
             Boards = [.. (info?.Leaderboards ?? []).Select(b => new DashBoard(b.Name, [.. b.Top.Select(t => new DashRow(t.Name, t.Value, t.Head))]))],
             OnlineNow = [.. (feed?.Online ?? []).Select(p => new DashHead(p.Name, p.Head))],
             Store = store,
+            Owner = OwnerTiles(feed),
             Java = s.Links.Java,
             Bedrock = s.Links.Bedrock,
             Problem = s.Error ?? _purchases?.Problem,
         };
     }
+
+    private static IReadOnlyList<DashTile> OwnerTiles(PurchaseFeed? feed)
+    {
+        if (feed is null)
+        {
+            return [];
+        }
+
+        List<DashTile> tiles = [];
+        if (feed.Perf is { } p)
+        {
+            bool bad = !p.Running || p.Tps < 18;
+            tiles.Add(new DashTile("Main", p.Running ? $"{p.Tps:0.#} TPS" : "Stopped", $"{p.Mspt:0.0} ms worst · {p.Regions} regions", bad ? "bad" : "good"));
+            tiles.Add(new DashTile("Main CPU / RAM", $"{p.MainCpu:0}%", $"{Gb(p.MainMem)} of {Gb(p.MainMemMax)} GB · box CPU {p.HostCpu:0}%", null));
+        }
+
+        if (feed.Moderation is { } m)
+        {
+            int waiting = m.ReportsOpen + m.ReportsClaimed;
+            tiles.Add(new DashTile("Reports waiting", waiting.ToString("N0"), $"{m.ReportsOpen} open · {m.ReportsClaimed} claimed · {m.AppealsOpen} appeals", waiting > 0 ? "warn" : null));
+        }
+
+        tiles.Add(new DashTile("Staff online", feed.StaffOnline.Count.ToString(), feed.StaffOnline.Count == 0 ? "nobody on" : string.Join(", ", feed.StaffOnline.Select(n => n.TrimStart('.'))), feed.StaffOnline.Count == 0 ? "warn" : null));
+        return tiles;
+    }
+
+    private static string Gb(long bytes) => (bytes / 1_073_741_824.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void CreateViews(IPluginHost host)

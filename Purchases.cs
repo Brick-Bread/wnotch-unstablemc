@@ -18,6 +18,42 @@ internal sealed record PurchaseFeed
     public PurchaseTotals? Month { get; init; }
     public IReadOnlyList<Purchase> Orders { get; init; } = [];
     public IReadOnlyList<OnlinePlayer> Online { get; init; } = [];
+    public IReadOnlyList<string> StaffOnline { get; init; } = [];
+    public PerfPart? Perf { get; init; }
+    public ModerationPart? Moderation { get; init; }
+}
+
+/// <summary>Main's health from the /admin/perf sampler.</summary>
+internal sealed record PerfPart
+{
+    public bool Running { get; init; }
+    public double Tps { get; init; }
+    public double TpsMedian { get; init; }
+    public double Mspt { get; init; }
+    public int Regions { get; init; }
+    public double MainCpu { get; init; }
+    public long MainMem { get; init; }
+    public long MainMemMax { get; init; }
+    public double HostCpu { get; init; }
+    public long HostMemUsed { get; init; }
+    public long HostMemTotal { get; init; }
+}
+
+internal sealed record ModerationPart
+{
+    public int ReportsOpen { get; init; }
+    public int ReportsClaimed { get; init; }
+    public int AppealsOpen { get; init; }
+    public IReadOnlyList<ReportPart> LatestReports { get; init; } = [];
+}
+
+internal sealed record ReportPart
+{
+    public long Id { get; init; }
+    public string Target { get; init; } = "";
+    public string Reporter { get; init; } = "";
+    public string Reason { get; init; } = "";
+    public string Status { get; init; } = "";
 }
 
 internal sealed record OnlinePlayer

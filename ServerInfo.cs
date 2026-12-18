@@ -50,6 +50,8 @@ internal sealed record ServerPart
 {
     public bool Online { get; init; }
     public int Players { get; init; }
+    public int Java { get; init; }
+    public int Bedrock { get; init; }
     public int Max { get; init; }
 }
 

@@ -1,9 +1,9 @@
 {
   "id": "brick-bread.unstablemc",
   "name": "UnstableMC",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "Brick_Bread",
-  "description": "Keeps UnstableMC in the pill: players online, next KOTH, the daily restart, store sales and server problems, plus the latest news and quick links. With a key, plays an animation for every store purchase.",
+  "description": "Keeps UnstableMC in the pill. Owners (with a key): players, TPS, today's sales, reports waiting, new players and staff online, with an animation for every purchase. Players: players online, next KOTH, the restart and sales. A tab and Home widget in UnstableMC's colours with the 24-hour graph, news and leaderboards.",
   "assembly": "UnstableMcNotch.dll",
   "apiVersion": 10,
   "repository": "Brick-Bread/wnotch-unstablemc",
@@ -13,6 +13,16 @@
     "clipboard"
   ],
   "settings": [
+    {
+      "key": "pillMode",
+      "label": "Pill shows",
+      "type": "choice",
+      "options": [
+        "Owner",
+        "Players"
+      ],
+      "description": "Owner: players, TPS, today's sales, reports, new players and staff online (needs the purchase alert key). Players: players online, next KOTH, the restart and store sales."
+    },
     {
       "key": "showPlayers",
       "label": "Show players online",

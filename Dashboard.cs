@@ -24,11 +24,17 @@ internal sealed record DashboardModel
     public IReadOnlyList<DashBoard> Boards { get; init; } = [];
     public IReadOnlyList<DashHead> OnlineNow { get; init; } = [];
     public DashStore? Store { get; init; }
+
+    /// <summary>Owner tiles (main's health, reports, staff); empty without the key.</summary>
+    public IReadOnlyList<DashTile> Owner { get; init; } = [];
     public string Java { get; init; } = Fallback.Java;
     public string Bedrock { get; init; } = Fallback.Bedrock;
     public string Status { get; init; } = "";
     public string? Problem { get; init; }
 }
+
+/// <summary>Tone: "good", "warn", "bad" or null for plain.</summary>
+internal sealed record DashTile(string Label, string Value, string Detail, string? Tone);
 
 internal sealed record DashNews(string Title, string Ago, string? Preview, string Url);
 
