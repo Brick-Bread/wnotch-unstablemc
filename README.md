@@ -1,6 +1,6 @@
 # UnstableMC for WNotch
 
-A plugin for [Brick-Bread/WNotch](https://github.com/Brick-Bread/WNotch) that keeps [UnstableMC](https://unstablemc.gg) in the pill all day. Needs **WNotch 0.20 or newer** (plugin API 10). This repository is private: download the zip from Releases while signed in to GitHub, then install it by hand.
+A plugin for [Brick-Bread/WNotch](https://github.com/Brick-Bread/WNotch) that keeps [UnstableMC](https://unstablemc.gg) in the pill all day. Needs **WNotch 0.20 or newer** (plugin API 10).
 
 ## Download
 
