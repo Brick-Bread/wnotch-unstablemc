@@ -1,0 +1,1 @@
+Keeps **UnstableMC** in the pill: players online, the next KOTH, the daily restart, store sales and any server that is down. Click for a tab with server states, the latest news, the Java and Bedrock addresses and links to the store, vote page and Discord. No account or key needed. Needs Notch 0.20 or newer.

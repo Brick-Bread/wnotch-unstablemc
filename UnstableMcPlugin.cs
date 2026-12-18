@@ -1,0 +1,511 @@
+using System.Diagnostics;
+using Notch.Core.Activities;
+using Notch.Core.Plugins;
+using Activity = Notch.Core.Activities.Activity;
+
+namespace UnstableMcNotch;
+
+/// <summary>
+/// Keeps UnstableMC in view all day. The glance row of the pill shows players online, the time to the
+/// next KOTH, the daily restart when it is near, a store sale and any server that is down. A card,
+/// a page and a Home widget show the same with the latest news and links, and short notices say
+/// when a post goes up, a server goes down or comes back, or KOTH or the restart is about to start.
+/// </summary>
+/// <remarks>
+/// Everything comes from one public call, https://unstablemc.gg/api/notch.json, which needs no key.
+/// Between checks the countdowns are worked out locally, so they keep moving when the site is slow.
+/// </remarks>
+public sealed class UnstableMcPlugin : INotchPlugin
+{
+    private const string PageId = "unstablemc";
+    private const string CardId = "unstablemc";
+    private const string WidgetTypeId = "overview";
+    private const string SeenNewsKey = "lastNewsUrl";
+
+    private static readonly TimeSpan RenderInterval = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan KothWarning = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan RestartWarning = TimeSpan.FromMinutes(10);
+
+    private static readonly GlowColor Brand = new(0xE0, 0x20, 0xF0);
+    private static readonly GlowColor Online = new(0x4A, 0xDE, 0x80);
+
+    // Segoe Fluent Icons.
+    private const string GlyphPeople = "";
+    private const string GlyphFlag = "";
+    private const string GlyphRestart = "";
+    private const string GlyphTag = "";
+    private const string GlyphWarning = "";
+    private const string GlyphInfo = "";
+    private const string GlyphCopy = "";
+    private const string GlyphGlobe = "";
+
+    private readonly Lock _gate = new();
+    private readonly CancellationTokenSource _stop = new();
+
+    private IPluginHost? _host;
+    private PluginOptions _options = new();
+    private ServerInfoClient? _client;
+    private ServerInfo? _info;
+    private DateTimeOffset? _lastOk;
+    private string? _error;
+    private bool? _wasOnline;
+    private HashSet<string> _wasDown = [];
+    private DateTimeOffset? _kothWarned;
+    private DateTimeOffset? _restartWarned;
+    private Timer? _renderTimer;
+
+    public void Start(IPluginHost host)
+    {
+        _host = host;
+        _options = PluginOptions.Load(host.Settings);
+        _client = new ServerInfoClient(host.Manifest.Version ?? "1");
+
+        host.Widgets.Register(new PluginWidgetType
+        {
+            Id = WidgetTypeId,
+            Name = "UnstableMC",
+            Description = "Players online, next KOTH, restart and the latest post",
+            Glyph = GlyphPeople,
+            Single = true,
+            Placed = _ => RenderWidgets(),
+            VisibleChanged = (_, visible) => { if (visible) { RenderWidgets(); } },
+        });
+
+        RegisterPalette(host);
+        Render();
+
+        _renderTimer = new Timer(_ => Guard(Render), null, RenderInterval, RenderInterval);
+        _ = Task.Run(() => PollLoopAsync(_stop.Token));
+    }
+
+    public void Stop()
+    {
+        _stop.Cancel();
+        _renderTimer?.Dispose();
+        _client?.Dispose();
+    }
+
+    // ---- Fetching -------------------------------------------------------------------------------
+
+    private async Task PollLoopAsync(CancellationToken cancel)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(_options.PollSeconds));
+        do
+        {
+            try
+            {
+                ServerInfo info = await _client!.GetAsync(cancel).ConfigureAwait(false);
+                Accept(info);
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                bool changed;
+                lock (_gate)
+                {
+                    changed = _error is null;
+                    _error = "Could not reach unstablemc.gg. Trying again shortly.";
+                }
+
+                if (changed)
+                {
+                    _host?.Log.Warn($"Fetch failed: {e.GetType().Name}: {e.Message}");
+                }
+            }
+
+            Guard(Render);
+        }
+        while (await timer.WaitForNextTickAsync(cancel).ConfigureAwait(false));
+    }
+
+    private void Accept(ServerInfo info)
+    {
+        IPluginHost host = _host!;
+        bool online = info.Server?.Online ?? false;
+        HashSet<string> down = [.. info.Health?.Down ?? []];
+        bool first;
+        bool? wasOnline;
+        HashSet<string> wasDown;
+        lock (_gate)
+        {
+            first = _info is null;
+            wasOnline = _wasOnline;
+            wasDown = _wasDown;
+            _info = info;
+            _lastOk = DateTimeOffset.Now;
+            _error = null;
+            _wasOnline = online;
+            _wasDown = down;
+        }
+
+        if (first)
+        {
+            host.Log.Info($"Connected: {(online ? $"{info.Server!.Players} online" : "server not answering")}.");
+        }
+
+        // Server down / back: only on a change, never on the first check.
+        if (wasOnline is bool before && before != online)
+        {
+            host.Shell.Notify(online ? "UnstableMC is back up" : "UnstableMC is down",
+                online ? Format.Players(info.Server!.Players) : "Not answering pings",
+                online ? GlyphPeople : GlyphWarning, online ? Online : GlowColor.Red, TimeSpan.FromSeconds(6));
+        }
+        else if (!first)
+        {
+            foreach (string name in down.Except(wasDown))
+            {
+                host.Shell.Notify($"{name} is down", "unstablemc.gg/status", GlyphWarning, GlowColor.Red, TimeSpan.FromSeconds(6));
+            }
+
+            foreach (string name in wasDown.Except(down))
+            {
+                host.Shell.Notify($"{name} is back up", null, GlyphInfo, Online, TimeSpan.FromSeconds(4));
+            }
+        }
+
+        // New post: remembered across restarts, so a post is announced once.
+        NewsPost? latest = info.News.FirstOrDefault();
+        if (latest is not null && latest.Url.Length > 0)
+        {
+            string seen = host.Settings.Get(SeenNewsKey, "");
+            if (seen != latest.Url)
+            {
+                host.Settings.Set(SeenNewsKey, latest.Url);
+                bool fresh = DateTimeOffset.Now - latest.Date < TimeSpan.FromHours(12);
+                if (seen.Length > 0 && fresh && _options.NotifyNews)
+                {
+                    host.Shell.Notify($"New post: {latest.Title}", "UnstableMC news", GlyphInfo, Brand, TimeSpan.FromSeconds(6));
+                }
+            }
+        }
+    }
+
+    // ---- Showing --------------------------------------------------------------------------------
+
+    private sealed record Snapshot(
+        ServerInfo? Info,
+        string? Error,
+        DateTimeOffset? LastOk,
+        DateTimeOffset Koth,
+        DateTimeOffset Restart,
+        LinksPart Links);
+
+    private Snapshot Take()
+    {
+        DateTimeOffset now = DateTimeOffset.Now;
+        lock (_gate)
+        {
+            // The site's times when there are any, else worked out here (same rules: hourly KOTH, 07:00 UTC restart).
+            DateTimeOffset koth = Format.RollForward(_info?.Schedule?.Koth ?? Format.NextUtc(now), TimeSpan.FromHours(1), now);
+            DateTimeOffset restart = Format.RollForward(_info?.Schedule?.Restart ?? Format.NextUtc(now, 7), TimeSpan.FromDays(1), now);
+            return new Snapshot(_info, _error, _lastOk, koth, restart, _info?.Links ?? new LinksPart());
+        }
+    }
+
+    private void Render()
+    {
+        IPluginHost? host = _host;
+        if (host is null || _stop.IsCancellationRequested)
+        {
+            return;
+        }
+
+        Snapshot s = Take();
+        DateTimeOffset now = DateTimeOffset.Now;
+        PublishGlance(host, s, now);
+        Warn(host, s, now);
+
+        host.Cards.Set(new PluginCard
+        {
+            Id = CardId,
+            Label = "UnstableMC",
+            Value = s.Info?.Server is { } srv ? (srv.Online ? Format.Players(srv.Players) : "Down") : "…",
+            Detail = $"KOTH in {Format.Until(s.Koth - now)} · Restart {Format.LocalTime(s.Restart, now)}",
+            Color = s.Info?.Server is { Online: false } ? GlowColor.Red : Online,
+            Clicked = () => host.Pages.Open(PageId),
+        });
+
+        host.Pages.Set(BuildPage(host, s, now));
+        RenderWidgets(s, now);
+    }
+
+    private void PublishGlance(IPluginHost host, Snapshot s, DateTimeOffset now)
+    {
+        ServerPart? server = s.Info?.Server;
+        bool offline = server is { Online: false } || (s.Info is null && s.Error is not null);
+
+        void Glance(string id, bool show, int order, string glyph, Func<string> title)
+        {
+            if (!show)
+            {
+                host.Activities.Remove(id);
+                return;
+            }
+
+            host.Activities.Publish(new Activity
+            {
+                Id = id,
+                Tier = ActivityTier.Glance,
+                Title = title(),
+                Glyph = glyph,
+                Order = order,
+                OpensPage = PageId,
+            });
+        }
+
+        // Shows "Down" in place of the player count, whatever the players option says: that one matters.
+        Glance("players", offline || (_options.ShowPlayers && server is not null), 10,
+            offline ? GlyphWarning : GlyphPeople,
+            () => offline ? (s.Info is null ? "UnstableMC unreachable" : "UnstableMC down") : Format.Players(server!.Players));
+
+        IReadOnlyList<string> down = s.Info?.Health?.Down ?? [];
+        Glance("health", !offline && down.Count > 0, 11, GlyphWarning,
+            () => down.Count == 1 ? $"{down[0]} down" : $"{down.Count} servers down");
+
+        Glance("koth", _options.ShowKoth && !offline, 20, GlyphFlag, () => $"KOTH {Format.Until(s.Koth - now)}");
+
+        TimeSpan toRestart = s.Restart - now;
+        Glance("restart", _options.RestartHours > 0 && toRestart <= TimeSpan.FromHours(_options.RestartHours), 30, GlyphRestart,
+            () => $"Restart {Format.Until(toRestart)}");
+
+        SalePart? sale = s.Info?.Sale;
+        Glance("sale", _options.ShowSale && sale is not null && sale.Ends > now, 40, GlyphTag,
+            () => $"{sale!.Percent}% off store");
+    }
+
+    /// <summary>One notice per KOTH / restart, when it comes within its warning time.</summary>
+    private void Warn(IPluginHost host, Snapshot s, DateTimeOffset now)
+    {
+        if (s.Info?.Server is not { Online: true })
+        {
+            return;
+        }
+
+        if (_options.NotifyKoth && s.Koth - now <= KothWarning && _kothWarned != s.Koth)
+        {
+            _kothWarned = s.Koth;
+            host.Shell.Notify($"KOTH in {Format.Until(s.Koth - now)}", "/warp koth", GlyphFlag, Brand, TimeSpan.FromSeconds(6));
+        }
+
+        if (_options.NotifyRestart && s.Restart - now <= RestartWarning && _restartWarned != s.Restart)
+        {
+            _restartWarned = s.Restart;
+            host.Shell.Notify($"Server restart in {Format.Until(s.Restart - now)}", "Back after a few minutes", GlyphRestart, GlowColor.Amber, TimeSpan.FromSeconds(6));
+        }
+    }
+
+    private PluginPage BuildPage(IPluginHost host, Snapshot s, DateTimeOffset now)
+    {
+        ServerPart? server = s.Info?.Server;
+        SalePart? sale = s.Info?.Sale is { } x && x.Ends > now ? x : null;
+
+        List<PluginStat> stats =
+        [
+            new()
+            {
+                Label = "Players",
+                Value = server is null ? "…" : server.Online ? server.Players.ToString("N0") : "Down",
+                Detail = server is { Online: true } ? "online now" : null,
+                Color = server is { Online: false } ? GlowColor.Red : Online,
+            },
+            new() { Label = "Next KOTH", Value = Format.Until(s.Koth - now), Detail = Format.LocalTime(s.Koth, now) },
+            new() { Label = "Restart", Value = Format.Until(s.Restart - now), Detail = $"{Format.LocalTime(s.Restart, now)}, daily" },
+        ];
+        if (sale is not null)
+        {
+            stats.Add(new() { Label = "Store sale", Value = $"{sale.Percent}% off", Detail = $"ends in {Format.Until(sale.Ends - now)}", Color = Brand });
+        }
+
+        List<PluginBlock> blocks = [];
+        if (s.Error is not null)
+        {
+            blocks.Add(new PluginText { Text = s.Error, Style = PluginTextStyle.Muted });
+        }
+
+        IReadOnlyList<ServiceState> services = s.Info?.Health?.Services ?? [];
+        if (services.Count > 0)
+        {
+            blocks.Add(new PluginText { Text = "Servers", Style = PluginTextStyle.Heading });
+            foreach (ServiceState svc in services)
+            {
+                blocks.Add(new PluginValueRow
+                {
+                    Label = svc.Name,
+                    Value = svc.State switch { "up" => "Up", "down" => "Down", "maintenance" => "Maintenance", "pending" => "Checking", _ => "Unknown" },
+                    Color = svc.State switch { "up" => Online, "down" => GlowColor.Red, _ => GlowColor.Amber },
+                });
+            }
+        }
+
+        IReadOnlyList<NewsPost> news = s.Info?.News ?? [];
+        if (news.Count > 0)
+        {
+            blocks.Add(new PluginText { Text = "News", Style = PluginTextStyle.Heading });
+            blocks.Add(new PluginChoices
+            {
+                Choices = [.. news.Select(p => new PluginChoice
+                {
+                    Label = p.Title,
+                    Value = Format.Ago(p.Date, now),
+                    Detail = p.Preview,
+                    Clicked = () => OpenUrl(p.Url),
+                })],
+            });
+        }
+
+        blocks.Add(new PluginText { Text = "Join", Style = PluginTextStyle.Heading });
+        blocks.Add(new PluginValueRow { Label = "Java", Value = s.Links.Java });
+        blocks.Add(new PluginValueRow { Label = "Bedrock", Value = s.Links.Bedrock });
+        blocks.Add(new PluginButtons
+        {
+            Actions =
+            [
+                new PluginAction { Label = "Copy Java IP", Clicked = () => Copy(s.Links.Java, "Java address copied") },
+                new PluginAction { Label = "Copy Bedrock IP", Clicked = () => Copy(s.Links.Bedrock, "Bedrock address copied") },
+            ],
+        });
+
+        string status = s.LastOk is { } ok ? $"Updated {Format.Ago(ok, now)}" : s.Error is null ? "Loading…" : "Offline";
+        return new PluginPage
+        {
+            Id = PageId,
+            Title = "UnstableMC",
+            Status = status,
+            Stats = stats,
+            Blocks = blocks,
+            Actions =
+            [
+                new PluginAction { Label = "Store", Color = sale is null ? null : Brand, Hint = s.Links.Store, Clicked = () => OpenUrl(sale?.Url ?? s.Links.Store) },
+                new PluginAction { Label = "Vote", Hint = s.Links.Vote, Clicked = () => OpenUrl(s.Links.Vote) },
+                new PluginAction { Label = "Discord", Hint = s.Links.Discord, Clicked = () => OpenUrl(s.Links.Discord) },
+                new PluginAction { Label = "Website", Hint = s.Links.Site, Clicked = () => OpenUrl(s.Links.Site) },
+            ],
+        };
+    }
+
+    private void RenderWidgets() => Guard(() => RenderWidgets(Take(), DateTimeOffset.Now));
+
+    private void RenderWidgets(Snapshot s, DateTimeOffset now)
+    {
+        IPluginHost? host = _host;
+        if (host is null)
+        {
+            return;
+        }
+
+        ServerPart? server = s.Info?.Server;
+        List<PluginBlock> blocks =
+        [
+            new PluginValueRow
+            {
+                Label = "Players",
+                Value = server is null ? "…" : server.Online ? server.Players.ToString("N0") : "Down",
+                Color = server is { Online: false } ? GlowColor.Red : Online,
+            },
+            new PluginValueRow { Label = "Next KOTH", Value = $"{Format.Until(s.Koth - now)} ({Format.LocalTime(s.Koth, now)})" },
+            new PluginValueRow { Label = "Restart", Value = Format.LocalTime(s.Restart, now) },
+        ];
+        if (s.Info?.Sale is { } sale && sale.Ends > now)
+        {
+            blocks.Add(new PluginValueRow { Label = sale.Name, Value = $"{sale.Percent}% off", Color = Brand });
+        }
+
+        IReadOnlyList<string> down = s.Info?.Health?.Down ?? [];
+        if (down.Count > 0)
+        {
+            blocks.Add(new PluginValueRow { Label = "Down", Value = string.Join(", ", down), Color = GlowColor.Red });
+        }
+
+        if (s.Info?.News.FirstOrDefault() is { } latest)
+        {
+            blocks.Add(new PluginText { Text = latest.Title, Style = PluginTextStyle.Muted });
+        }
+
+        foreach (PluginWidget widget in host.Widgets.Placed)
+        {
+            host.Widgets.Show(widget.Id, new PluginWidgetContent
+            {
+                Title = "UnstableMC",
+                Blocks = blocks,
+                Clicked = () => host.Pages.Open(PageId),
+            });
+        }
+    }
+
+    private void RegisterPalette(IPluginHost host)
+    {
+        void Entry(string id, string title, string keywords, string glyph, Action invoke) =>
+            host.Palette.Set(new PluginPaletteEntry { Id = id, Title = title, Keywords = keywords, Glyph = glyph, Detail = "UnstableMC", Invoke = invoke });
+
+        Entry("open", "UnstableMC", "server players koth restart news", GlyphPeople, () => host.Pages.Open(PageId));
+        Entry("copy-java", "Copy UnstableMC Java IP", "address join play", GlyphCopy, () => Copy(Take().Links.Java, "Java address copied"));
+        Entry("copy-bedrock", "Copy UnstableMC Bedrock IP", "address join pe", GlyphCopy, () => Copy(Take().Links.Bedrock, "Bedrock address copied"));
+        Entry("store", "UnstableMC store", "buy rank keys sale", GlyphTag, () => OpenUrl(Take().Links.Store));
+        Entry("vote", "Vote for UnstableMC", "vote keys", GlyphGlobe, () => OpenUrl(Take().Links.Vote));
+        Entry("discord", "UnstableMC Discord", "chat support", GlyphGlobe, () => OpenUrl(Take().Links.Discord));
+        Entry("status", "UnstableMC server status", "uptime down", GlyphInfo, () => OpenUrl(Take().Links.Status));
+    }
+
+    // ---- Small helpers --------------------------------------------------------------------------
+
+    /// <summary>Opens a web page in the default browser. Only https links from the plugin or the site.</summary>
+    private void OpenUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            _host?.Log.Warn($"Not opening {url}: not an https link.");
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception e)
+        {
+            _host?.Log.Error($"Could not open {uri}.", e);
+        }
+    }
+
+    /// <summary>Puts text on the clipboard with Windows' own clip.exe, which needs no UI thread.</summary>
+    private void Copy(string text, string done)
+    {
+        try
+        {
+            using var clip = Process.Start(new ProcessStartInfo("clip.exe")
+            {
+                RedirectStandardInput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            if (clip is null)
+            {
+                return;
+            }
+
+            clip.StandardInput.Write(text);
+            clip.StandardInput.Close();
+            clip.WaitForExit(3000);
+            _host?.Shell.Notify(done, text, GlyphCopy, Brand, TimeSpan.FromSeconds(3));
+        }
+        catch (Exception e)
+        {
+            _host?.Log.Error("Could not copy to the clipboard.", e);
+        }
+    }
+
+    private void Guard(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception e)
+        {
+            _host?.Log.Error("Update failed.", e);
+        }
+    }
+}

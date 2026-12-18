@@ -1,0 +1,61 @@
+{
+  "id": "brick-bread.unstablemc",
+  "name": "UnstableMC",
+  "version": "1.0.0",
+  "author": "Brick_Bread",
+  "description": "Keeps UnstableMC in the pill: players online, next KOTH, the daily restart, store sales and server problems, plus the latest news and quick links.",
+  "assembly": "UnstableMcNotch.dll",
+  "apiVersion": 10,
+  "repository": "Brick-Bread/wnotch-unstablemc",
+  "permissions": [ "network", "shell", "clipboard" ],
+  "settings": [
+    {
+      "key": "showPlayers",
+      "label": "Show players online",
+      "type": "bool",
+      "description": "Shows \"Server down\" instead when the server does not answer."
+    },
+    {
+      "key": "showKoth",
+      "label": "Show the time to the next KOTH",
+      "type": "bool",
+      "description": "KOTH starts every hour on the hour."
+    },
+    {
+      "key": "restartHours",
+      "label": "Show the daily restart from (hours before)",
+      "type": "number",
+      "min": 0,
+      "max": 24,
+      "description": "The server restarts every day at 07:00 UTC. 0 hides it, 24 always shows it."
+    },
+    {
+      "key": "showSale",
+      "label": "Show store sales",
+      "type": "bool"
+    },
+    {
+      "key": "notifyNews",
+      "label": "Notice for new posts",
+      "type": "bool",
+      "description": "A short notice in the pill when a new post goes up on unstablemc.gg/news."
+    },
+    {
+      "key": "notifyKoth",
+      "label": "Notice 5 minutes before KOTH",
+      "type": "bool"
+    },
+    {
+      "key": "notifyRestart",
+      "label": "Notice 10 minutes before the restart",
+      "type": "bool"
+    },
+    {
+      "key": "pollSeconds",
+      "label": "Check every (seconds)",
+      "type": "number",
+      "min": 30,
+      "max": 600
+    }
+  ]
+}
