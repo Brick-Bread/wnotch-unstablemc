@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Notch.Core.Plugins;
 
 namespace UnstableMcNotch;
@@ -17,7 +19,18 @@ internal sealed record PluginOptions
     public bool NotifyRestart { get; init; } = true;
     public int PollSeconds { get; init; } = 60;
 
-    public static PluginOptions Load(IPluginSettings settings)
+    /// <summary>The key for purchase alerts; null when none is set (alerts off).</summary>
+    public string? PurchaseKey { get; init; }
+
+    /// <summary>Why a key that was set cannot be used; null otherwise.</summary>
+    public string? PurchaseKeyProblem { get; init; }
+
+    public string Animation { get; init; } = "Orbital";
+
+    /// <summary>In cents; 0 treats every purchase the same.</summary>
+    public long BigPurchaseCents { get; init; } = 2000;
+
+    public static PluginOptions Load(IPluginSettings settings, IPluginLog log)
     {
         var d = new PluginOptions();
         var o = new PluginOptions
@@ -30,6 +43,10 @@ internal sealed record PluginOptions
             NotifyKoth = settings.Get("notifyKoth", d.NotifyKoth),
             NotifyRestart = settings.Get("notifyRestart", d.NotifyRestart),
             PollSeconds = (int)Math.Clamp(settings.Get("pollSeconds", (double)d.PollSeconds), 30, 600),
+            PurchaseKey = ReadKey(settings, log, out string? problem),
+            PurchaseKeyProblem = problem,
+            Animation = settings.Get("animation", d.Animation) ?? d.Animation,
+            BigPurchaseCents = (long)Math.Round(Math.Clamp(settings.Get("bigPurchase", 20.0), 0, 100000) * 100),
         };
 
         // Written back so settings.json lists every option with its value.
@@ -41,6 +58,50 @@ internal sealed record PluginOptions
         settings.Set("notifyKoth", o.NotifyKoth);
         settings.Set("notifyRestart", o.NotifyRestart);
         settings.Set("pollSeconds", o.PollSeconds);
+        settings.Set("animation", o.Animation);
+        settings.Set("bigPurchase", o.BigPurchaseCents / 100.0);
         return o;
+    }
+
+    private const string KeyKey = "purchaseKey";
+    private const string KeyProtectedKey = "purchaseKeyProtected";
+    private static readonly byte[] Entropy = "brick-bread.unstablemc"u8.ToArray();
+
+    /// <summary>
+    /// Takes a key typed into Settings, encrypts it for this Windows account and clears the plain copy,
+    /// so settings.json never holds it in the clear for longer than one start.
+    /// </summary>
+    private static string? ReadKey(IPluginSettings settings, IPluginLog log, out string? problem)
+    {
+        problem = null;
+        string typed = settings.Get(KeyKey, "").Trim();
+        if (typed.Length > 0)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                settings.Set(KeyProtectedKey, Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(typed), Entropy, DataProtectionScope.CurrentUser)));
+                settings.Set(KeyKey, "");
+                log.Info("Encrypted the purchase alert key.");
+            }
+
+            return typed;
+        }
+
+        string stored = settings.Get(KeyProtectedKey, "");
+        if (stored.Length == 0 || !OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        try
+        {
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored), Entropy, DataProtectionScope.CurrentUser));
+        }
+        catch (Exception e) when (e is CryptographicException or FormatException)
+        {
+            problem = "The saved purchase alert key cannot be read here. Enter it again in Notch Settings.";
+            log.Warn("The stored purchase alert key could not be decrypted.");
+            return null;
+        }
     }
 }

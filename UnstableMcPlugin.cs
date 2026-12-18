@@ -53,11 +53,12 @@ public sealed class UnstableMcPlugin : INotchPlugin
     private DateTimeOffset? _kothWarned;
     private DateTimeOffset? _restartWarned;
     private Timer? _renderTimer;
+    private PurchaseAlerts? _purchases;
 
     public void Start(IPluginHost host)
     {
         _host = host;
-        _options = PluginOptions.Load(host.Settings);
+        _options = PluginOptions.Load(host.Settings, host.Log);
         _client = new ServerInfoClient(host.Manifest.Version ?? "1");
 
         host.Widgets.Register(new PluginWidgetType
@@ -71,8 +72,18 @@ public sealed class UnstableMcPlugin : INotchPlugin
             VisibleChanged = (_, visible) => { if (visible) { RenderWidgets(); } },
         });
 
+        _purchases = new PurchaseAlerts(host, _options, () => Guard(Render));
+        _purchases.Start();
+
         RegisterPalette(host);
         Render();
+
+        // Once, so it is clear the plugin is running even before anything shows in the pill.
+        if (!host.Settings.Get("welcomed", false))
+        {
+            host.Settings.Set("welcomed", true);
+            host.Shell.Notify("UnstableMC plugin is on", "Players, KOTH and more show in the pill", GlyphPeople, Brand, TimeSpan.FromSeconds(6));
+        }
 
         _renderTimer = new Timer(_ => Guard(Render), null, RenderInterval, RenderInterval);
         _ = Task.Run(() => PollLoopAsync(_stop.Token));
@@ -83,6 +94,7 @@ public sealed class UnstableMcPlugin : INotchPlugin
         _stop.Cancel();
         _renderTimer?.Dispose();
         _client?.Dispose();
+        _purchases?.Dispose();
     }
 
     // ---- Fetching -------------------------------------------------------------------------------
@@ -319,10 +331,42 @@ public sealed class UnstableMcPlugin : INotchPlugin
             stats.Add(new() { Label = "Store sale", Value = $"{sale.Percent}% off", Detail = $"ends in {Format.Until(sale.Ends - now)}", Color = Brand });
         }
 
+        PurchaseFeed? feed = _purchases?.Feed;
+        if (feed is not null)
+        {
+            stats.Add(new() { Label = "Store today", Value = PurchaseAlerts.Money(feed.Today?.Cents ?? 0), Detail = Count(feed.Today?.Count ?? 0, "purchase"), Color = Brand });
+            if (feed.Month is { } month)
+            {
+                stats.Add(new()
+                {
+                    Label = "This month",
+                    Value = PurchaseAlerts.Money(month.Cents),
+                    Detail = month.GoalCents > 0 ? $"of {PurchaseAlerts.Money(month.GoalCents)} goal" : Count(month.Count, "purchase"),
+                    Progress = month.GoalCents > 0 ? Math.Min(1, month.Cents / (double)month.GoalCents) : null,
+                    Color = Brand,
+                });
+            }
+        }
+
         List<PluginBlock> blocks = [];
         if (s.Error is not null)
         {
             blocks.Add(new PluginText { Text = s.Error, Style = PluginTextStyle.Muted });
+        }
+
+        if (_purchases?.Problem is { } purchaseProblem)
+        {
+            blocks.Add(new PluginText { Text = purchaseProblem, Color = GlowColor.Amber });
+        }
+
+        if (feed is { Orders.Count: > 0 })
+        {
+            blocks.Add(new PluginText { Text = "Latest purchases", Style = PluginTextStyle.Heading });
+            blocks.Add(new PluginTable
+            {
+                Columns = ["When", "Who", "What", "Paid"],
+                Rows = [.. feed.Orders.Take(10).Select(o => (IReadOnlyList<string>)[Format.Ago(o.CompletedAt, now), o.Buyer, o.What, o.AmountText])],
+            });
         }
 
         IReadOnlyList<ServiceState> services = s.Info?.Health?.Services ?? [];
@@ -382,6 +426,7 @@ public sealed class UnstableMcPlugin : INotchPlugin
                 new PluginAction { Label = "Vote", Hint = s.Links.Vote, Clicked = () => OpenUrl(s.Links.Vote) },
                 new PluginAction { Label = "Discord", Hint = s.Links.Discord, Clicked = () => OpenUrl(s.Links.Discord) },
                 new PluginAction { Label = "Website", Hint = s.Links.Site, Clicked = () => OpenUrl(s.Links.Site) },
+                new PluginAction { Label = "Test alert", Hint = "Plays the purchase alert for a pretend purchase", Clicked = () => _purchases?.Test() },
             ],
         };
     }
@@ -446,10 +491,13 @@ public sealed class UnstableMcPlugin : INotchPlugin
         Entry("store", "UnstableMC store", "buy rank keys sale", GlyphTag, () => OpenUrl(Take().Links.Store));
         Entry("vote", "Vote for UnstableMC", "vote keys", GlyphGlobe, () => OpenUrl(Take().Links.Vote));
         Entry("discord", "UnstableMC Discord", "chat support", GlyphGlobe, () => OpenUrl(Take().Links.Discord));
+        Entry("test-purchase", "Test UnstableMC purchase alert", "animation sale buy", "\uE7BF", () => _purchases?.Test());
         Entry("status", "UnstableMC server status", "uptime down", GlyphInfo, () => OpenUrl(Take().Links.Status));
     }
 
     // ---- Small helpers --------------------------------------------------------------------------
+
+    private static string Count(int n, string word) => n == 1 ? $"1 {word}" : $"{n} {word}s";
 
     /// <summary>Opens a web page in the default browser. Only https links from the plugin or the site.</summary>
     private void OpenUrl(string url)

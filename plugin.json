@@ -1,13 +1,17 @@
 {
   "id": "brick-bread.unstablemc",
   "name": "UnstableMC",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Brick_Bread",
-  "description": "Keeps UnstableMC in the pill: players online, next KOTH, the daily restart, store sales and server problems, plus the latest news and quick links.",
+  "description": "Keeps UnstableMC in the pill: players online, next KOTH, the daily restart, store sales and server problems, plus the latest news and quick links. With a key, plays an animation for every store purchase.",
   "assembly": "UnstableMcNotch.dll",
   "apiVersion": 10,
   "repository": "Brick-Bread/wnotch-unstablemc",
-  "permissions": [ "network", "shell", "clipboard" ],
+  "permissions": [
+    "network",
+    "shell",
+    "clipboard"
+  ],
   "settings": [
     {
       "key": "showPlayers",
@@ -56,6 +60,35 @@
       "type": "number",
       "min": 30,
       "max": 600
+    },
+    {
+      "key": "purchaseKey",
+      "label": "Purchase alert key",
+      "type": "secret",
+      "description": "Turns on an alert with an animation for every store purchase. Stored encrypted for your Windows account. Leave empty for no purchase alerts."
+    },
+    {
+      "key": "animation",
+      "label": "Purchase animation",
+      "type": "choice",
+      "options": [
+        "Orbital",
+        "Confetti",
+        "Gold",
+        "Rainbow",
+        "Fireworks",
+        "Cash",
+        "Off"
+      ],
+      "description": "Played on the glow around the pill. Try them with Test alert on the UnstableMC tab."
+    },
+    {
+      "key": "bigPurchase",
+      "label": "Big purchase from ($)",
+      "type": "number",
+      "min": 0,
+      "max": 100000,
+      "description": "Purchases of at least this much get a longer, wider animation. 0 treats every purchase the same."
     }
   ]
 }
