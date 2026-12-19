@@ -1,11 +1,17 @@
 # UnstableMC for WNotch
 
-A plugin for [Brick-Bread/WNotch](https://github.com/Brick-Bread/WNotch) that keeps [UnstableMC](https://unstablemc.gg) in the pill all day. Needs **WNotch 0.20 or newer** (plugin API 10).
+A plugin for [Brick-Bread/WNotch](https://github.com/Brick-Bread/WNotch) that keeps [UnstableMC](https://unstablemc.gg) in the pill all day. Needs **WNotch 0.24 or newer** (plugin API 12).
 
 ## Download
 
 - **In WNotch:** Settings > Plugins, type `Brick-Bread/wnotch-unstablemc`, press **Install**, then **Save**.
 - **By hand:** download the zip from the [latest release](https://github.com/Brick-Bread/wnotch-unstablemc/releases/latest), unzip it into `%AppData%\Notch\plugins\`, then tick **UnstableMC** in Settings and save.
+
+## Closed pill (owner)
+
+With the purchase alert key and **Pill shows: Owner**, the closed pill is drawn as one strip: the logo, players online with a small 24-hour graph, main's TPS (green, amber under 18, red under 15), today's takings, reports waiting and staff online. Music, timers and alerts take the pill as usual and the strip comes back after them. **Closed pill: Glance row** uses Notch's separate glance items instead.
+
+**Info strip segments** (Settings > Pill, info strip on, place *Plugin segments*): players, TPS, today's takings with a bar for the month's goal, and reports, beside whatever has the pill. Without the key: players, next KOTH, the restart and the sale.
 
 ## What it shows
 

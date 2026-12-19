@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           repository: Brick-Bread/WNotch
-          ref: 05b6c8a79376ba2867692bc24982eb2d0eac03ff
+          ref: 45e186852ffc061bbe5bbcfedc22e8ae82d8ca1e
           path: .notch-reference
       - name: Build the API reference
         shell: pwsh

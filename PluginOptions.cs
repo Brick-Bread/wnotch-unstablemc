@@ -18,6 +18,12 @@ internal sealed record PluginOptions
     /// <summary>"Owner": server health, money and staff work in the pill (needs the key). "Players": KOTH, restart, sale.</summary>
     public string PillMode { get; init; } = "Owner";
 
+    /// <summary>"Drawn": owner facts drawn as one wide strip in the pill. "Glance row": Notch's own glance items.</summary>
+    public string ClosedPill { get; init; } = "Drawn";
+
+    /// <summary>Segments in Notch's info strip, which stay beside music, timers and the rest.</summary>
+    public bool InfoStrip { get; init; } = true;
+
     /// <summary>Notch's own plain style for the tab and widget instead of the drawn UnstableMC look.</summary>
     public bool ClassicLook { get; init; }
     public bool NotifyNews { get; init; } = true;
@@ -46,6 +52,8 @@ internal sealed record PluginOptions
             RestartHours = (int)Math.Clamp(settings.Get("restartHours", (double)d.RestartHours), 0, 24),
             ShowSale = settings.Get("showSale", d.ShowSale),
             PillMode = settings.Get("pillMode", d.PillMode) == "Players" ? "Players" : "Owner",
+            ClosedPill = settings.Get("closedPill", d.ClosedPill) == "Glance row" ? "Glance row" : "Drawn",
+            InfoStrip = settings.Get("infoStrip", d.InfoStrip),
             ClassicLook = settings.Get("classicLook", d.ClassicLook),
             NotifyNews = settings.Get("notifyNews", d.NotifyNews),
             NotifyKoth = settings.Get("notifyKoth", d.NotifyKoth),
@@ -63,6 +71,8 @@ internal sealed record PluginOptions
         settings.Set("restartHours", o.RestartHours);
         settings.Set("showSale", o.ShowSale);
         settings.Set("pillMode", o.PillMode);
+        settings.Set("closedPill", o.ClosedPill);
+        settings.Set("infoStrip", o.InfoStrip);
         settings.Set("classicLook", o.ClassicLook);
         settings.Set("notifyNews", o.NotifyNews);
         settings.Set("notifyKoth", o.NotifyKoth);

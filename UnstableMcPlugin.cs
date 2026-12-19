@@ -66,6 +66,9 @@ public sealed class UnstableMcPlugin : INotchPlugin
     private Func<object>? _widgetView;
     private object? _pageDash;
     private object? _widgetDash;
+    private Func<object>? _pillView;
+    private object? _pillDash;
+    private PillModel? _pillModel;
     private DashboardModel? _model;
     private byte[]? _logo;
     private bool _lagWarned;
@@ -303,18 +306,21 @@ public sealed class UnstableMcPlugin : INotchPlugin
         }
 
         // Shows "Down" in place of the player count, whatever the players option says: that one matters.
-        Glance("players", offline || (_options.ShowPlayers && server is not null), 10,
+        Glance("players", !DrawnOn() && (offline || (_options.ShowPlayers && server is not null)), 10,
             offline ? GlyphWarning : GlyphPeople,
             () => offline ? (s.Info is null ? "UnstableMC unreachable" : "UnstableMC down") : Format.Players(server!.Players),
             offline ? null : _logo);
 
         IReadOnlyList<string> down = s.Info?.Health?.Down ?? [];
-        Glance("health", !offline && down.Count > 0, 11, GlyphWarning,
+        Glance("health", !DrawnOn() && !offline && down.Count > 0, 11, GlyphWarning,
             () => down.Count == 1 ? $"{down[0]} down" : $"{down.Count} servers down");
 
         // Owner mode needs the private feed; until it answers (or without a key) the player items show.
         PurchaseFeed? feed = _purchases?.Feed;
         bool owner = _options.PillMode == "Owner" && feed is not null;
+        bool drawn = owner && _pillView is not null && _options.ClosedPill == "Drawn";
+        PublishDrawnPill(host, s, feed, drawn, offline);
+        PublishSegments(host, s, feed, owner, offline, now);
 
         // Player items.
         Glance("koth", !owner && _options.ShowKoth && !offline, 20, GlyphFlag, () => $"KOTH {Format.Until(s.Koth - now)}");
@@ -330,24 +336,152 @@ public sealed class UnstableMcPlugin : INotchPlugin
         // Owner items, in order of how much they matter at a glance.
         PerfPart? perf = feed?.Perf;
         bool lagging = perf is { Running: true } && perf.Tps < 18;
-        Glance("tps", owner && perf is { Running: true }, 12, lagging ? GlyphWarning : GlyphSpeed,
+        Glance("tps", owner && !drawn && perf is { Running: true }, 12, lagging ? GlyphWarning : GlyphSpeed,
             () => lagging ? $"TPS {perf!.Tps:0.0}" : $"{perf!.Tps:0} TPS · {perf.Mspt:0} ms");
 
-        Glance("money", owner, 20, GlyphCart, () => $"{PurchaseAlerts.Money(feed!.Today?.Cents ?? 0)} today");
+        Glance("money", owner && !drawn, 20, GlyphCart, () => $"{PurchaseAlerts.Money(feed!.Today?.Cents ?? 0)} today");
 
         ModerationPart? mod = feed?.Moderation;
         int waiting = (mod?.ReportsOpen ?? 0) + (mod?.ReportsClaimed ?? 0);
-        Glance("reports", owner && waiting > 0, 30, GlyphFlag, () => waiting == 1 ? "1 report" : $"{waiting} reports");
-        Glance("appeals", owner && mod is { AppealsOpen: > 0 }, 31, GlyphMail,
+        Glance("reports", owner && !drawn && waiting > 0, 30, GlyphFlag, () => waiting == 1 ? "1 report" : $"{waiting} reports");
+        Glance("appeals", owner && !drawn && mod is { AppealsOpen: > 0 }, 31, GlyphMail,
             () => mod!.AppealsOpen == 1 ? "1 appeal" : $"{mod.AppealsOpen} appeals");
 
         ActivityPart? activity = s.Info?.Activity;
-        Glance("new", owner && activity?.Today is not null, 40, GlyphAddFriend, () => $"{activity!.Today!.New:N0} new");
+        Glance("new", owner && !drawn && activity?.Today is not null, 40, GlyphAddFriend, () => $"{activity!.Today!.New:N0} new");
 
         int staff = feed?.StaffOnline.Count ?? 0;
-        Glance("staff", owner, 50, GlyphShield, () => staff == 0 ? "No staff on" : staff == 1 ? "1 staff on" : $"{staff} staff on");
+        Glance("staff", owner && !drawn, 50, GlyphShield, () => staff == 0 ? "No staff on" : staff == 1 ? "1 staff on" : $"{staff} staff on");
 
         WarnOwner(host, feed);
+    }
+
+    private bool DrawnOn() => _options.PillMode == "Owner" && _purchases?.Feed is not null && _pillView is not null && _options.ClosedPill == "Drawn";
+
+    /// <summary>
+    /// Owner mode: one Ongoing activity whose middle the plugin draws (API 12), so the closed pill is a strip of
+    /// server facts. Music, timers and alerts still take the pill as usual; the strip comes back after them.
+    /// </summary>
+    private void PublishDrawnPill(IPluginHost host, Snapshot s, PurchaseFeed? feed, bool drawn, bool offline)
+    {
+        if (!drawn)
+        {
+            host.Activities.Remove("dash");
+            return;
+        }
+
+        int reports = (feed?.Moderation?.ReportsOpen ?? 0) + (feed?.Moderation?.ReportsClaimed ?? 0);
+        _pillModel = new PillModel
+        {
+            Online = offline ? false : s.Info?.Server?.Online,
+            Players = s.Info?.Server?.Players ?? 0,
+            Series = s.Info?.Activity?.Series ?? [],
+            Tps = feed?.Perf is { Running: true } p ? p.Tps : null,
+            Mspt = feed?.Perf?.Mspt,
+            Today = feed is null ? null : PurchaseAlerts.Money(feed.Today?.Cents ?? 0),
+            Reports = reports,
+            Staff = feed?.StaffOnline.Count ?? 0,
+            Down = s.Info?.Health?.Down ?? [],
+        };
+        PushPill(_pillModel);
+
+        // Only the first publish counts as new, so the entrance plays once and updates don't jump ahead of music.
+        host.Activities.Publish(new Activity
+        {
+            Id = "dash",
+            Tier = ActivityTier.Ongoing,
+            Title = offline ? "UnstableMC down" : $"{Format.Players(_pillModel.Players)} · {_pillModel.Tps:0} TPS · {_pillModel.Today} today · {reports} reports",
+            Glyph = GlyphPeople,
+            PillView = _pillView,
+            PillWidth = PillView.Width,
+            PillEntrance = PillEntrance.Slide,
+            PillEffect = PillEffect.None,
+            OpensPage = PageId,
+        });
+    }
+
+    /// <summary>Up to four info strip segments, which Notch shows beside whatever has the pill.</summary>
+    private void PublishSegments(IPluginHost host, Snapshot s, PurchaseFeed? feed, bool owner, bool offline, DateTimeOffset now)
+    {
+        if (!_options.InfoStrip)
+        {
+            host.Pill.Clear();
+            return;
+        }
+
+        ServerPart? server = s.Info?.Server;
+        host.Pill.SetSegment(new PluginPillSegment
+        {
+            Id = "players",
+            Glyph = offline ? GlyphWarning : GlyphPeople,
+            Text = offline ? "Down" : (server?.Players ?? 0).ToString("N0"),
+            Detail = offline ? null : "online",
+            Color = offline ? GlowColor.Red : new GlowColor(0x4A, 0xDE, 0x80),
+            TintText = offline,
+            Order = 10,
+            ToolTip = server is null ? "UnstableMC" : $"UnstableMC: {Format.Players(server.Players)}, Java and Bedrock",
+        });
+
+        if (owner && feed is not null)
+        {
+            if (feed.Perf is { Running: true } p)
+            {
+                bool bad = p.Tps < 18;
+                host.Pill.SetSegment(new PluginPillSegment
+                {
+                    Id = "second",
+                    Glyph = bad ? GlyphWarning : GlyphSpeed,
+                    Text = p.Tps >= 19.95 ? "20" : p.Tps.ToString("0.0"),
+                    Detail = "TPS",
+                    Color = p.Tps >= 18 ? new GlowColor(0x4A, 0xDE, 0x80) : p.Tps >= 15 ? GlowColor.Amber : GlowColor.Red,
+                    TintText = bad,
+                    Progress = Math.Clamp(p.Tps / 20, 0, 1),
+                    Order = 11,
+                    ToolTip = $"Main: {p.Tps:0.0} TPS, {p.Mspt:0.0} ms worst",
+                });
+            }
+            else
+            {
+                host.Pill.RemoveSegment("second");
+            }
+
+            long goal = feed.Month?.GoalCents ?? 0;
+            host.Pill.SetSegment(new PluginPillSegment
+            {
+                Id = "third",
+                Glyph = GlyphCart,
+                Text = PurchaseAlerts.Money(feed.Today?.Cents ?? 0),
+                Detail = "today",
+                Color = Brand,
+                Progress = goal > 0 ? Math.Clamp((feed.Month?.Cents ?? 0) / (double)goal, 0, 1) : null,
+                Order = 12,
+                ToolTip = $"This month {PurchaseAlerts.Money(feed.Month?.Cents ?? 0)} of {PurchaseAlerts.Money(goal)}",
+            });
+
+            int reports = (feed.Moderation?.ReportsOpen ?? 0) + (feed.Moderation?.ReportsClaimed ?? 0);
+            host.Pill.SetSegment(new PluginPillSegment
+            {
+                Id = "fourth",
+                Glyph = GlyphFlag,
+                Text = reports.ToString(),
+                Detail = reports == 1 ? "report" : "reports",
+                Color = reports > 0 ? GlowColor.Amber : null,
+                Order = 13,
+            });
+        }
+        else
+        {
+            host.Pill.SetSegment(new PluginPillSegment { Id = "second", Glyph = GlyphFlag, Text = Format.Until(s.Koth - now), Detail = "KOTH", Order = 11 });
+            host.Pill.SetSegment(new PluginPillSegment { Id = "third", Glyph = GlyphRestart, Text = Format.LocalTime(s.Restart, now), Detail = "restart", Order = 12 });
+            if (s.Info?.Sale is { } sale && sale.Ends > now)
+            {
+                host.Pill.SetSegment(new PluginPillSegment { Id = "fourth", Glyph = GlyphTag, Text = $"{sale.Percent}%", Detail = "off", Color = Brand, Order = 13 });
+            }
+            else
+            {
+                host.Pill.RemoveSegment("fourth");
+            }
+        }
     }
 
     /// <summary>Owner notices: each new report once, and main dropping under 15 TPS (again once it is back over 18).</summary>
@@ -686,6 +820,17 @@ public sealed class UnstableMcPlugin : INotchPlugin
 
             return view.Element;
         };
+        _pillView = () =>
+        {
+            var view = new PillView();
+            _pillDash = view;
+            if (_pillModel is not null)
+            {
+                view.Apply(_pillModel);
+            }
+
+            return view.Element;
+        };
         _widgetView = () =>
         {
             var view = new DashboardView(actions, compact: true);
@@ -697,6 +842,27 @@ public sealed class UnstableMcPlugin : INotchPlugin
 
             return view.Element;
         };
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void PushPill(PillModel model)
+    {
+        if (!OperatingSystem.IsWindows() || _pillDash is not PillView view)
+        {
+            return;
+        }
+
+        view.Element.Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                view.Apply(model);
+            }
+            catch (Exception e)
+            {
+                _host?.Log.Error("Could not draw the pill.", e);
+            }
+        });
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

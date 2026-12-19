@@ -358,6 +358,8 @@ internal sealed class PurchaseAlerts : IDisposable
             Image = head,
             Glow = celebration is null ? new Glow(Brand, GlowPattern.Flash) : null,
             Lifetime = TimeSpan.FromSeconds(seconds),
+            PillEntrance = big ? PillEntrance.Bounce : PillEntrance.Pop,
+            PillEffect = PillEffect.Glint,
         });
 
         if (celebration is not null)

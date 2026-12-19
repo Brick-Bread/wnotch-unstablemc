@@ -1,11 +1,11 @@
 {
   "id": "brick-bread.unstablemc",
   "name": "UnstableMC",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "author": "Brick_Bread",
-  "description": "Keeps UnstableMC in the pill. Owners (with a key): players, TPS, today's sales, reports waiting, new players and staff online, with an animation for every purchase. Players: players online, next KOTH, the restart and sales. A tab and Home widget in UnstableMC's colours with the 24-hour graph, news and leaderboards.",
+  "description": "Keeps UnstableMC in the pill, drawn as one strip of server facts, plus segments in the info strip. Owners (with a key): players, TPS, today's sales, reports waiting, new players and staff online, with an animation for every purchase. Players: players online, next KOTH, the restart and sales. A tab and Home widget in UnstableMC's colours with the 24-hour graph, news and leaderboards.",
   "assembly": "UnstableMcNotch.dll",
-  "apiVersion": 10,
+  "apiVersion": 12,
   "repository": "Brick-Bread/wnotch-unstablemc",
   "permissions": [
     "network",
@@ -22,6 +22,22 @@
         "Players"
       ],
       "description": "Owner: players, TPS, today's sales, reports, new players and staff online (needs the purchase alert key). Players: players online, next KOTH, the restart and store sales."
+    },
+    {
+      "key": "closedPill",
+      "label": "Closed pill (owner)",
+      "type": "choice",
+      "options": [
+        "Drawn",
+        "Glance row"
+      ],
+      "description": "Drawn: players with a 24-hour graph, TPS, today's sales, reports and staff as one strip. Glance row: Notch's own separate items."
+    },
+    {
+      "key": "infoStrip",
+      "label": "Info strip segments",
+      "type": "bool",
+      "description": "Players, TPS, today's sales and reports (or KOTH, restart and sale) beside whatever has the pill, music included. Turn the info strip on under Settings > Pill and place Plugin segments."
     },
     {
       "key": "showPlayers",

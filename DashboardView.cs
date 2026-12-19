@@ -589,7 +589,7 @@ internal sealed class DashboardView
     });
 
     /// <summary>A player head or the logo, loaded once per address; a lettered square when there is none.</summary>
-    private static FrameworkElement Picture(string? url, double size, string? fallbackName, double radius)
+    internal static FrameworkElement Picture(string? url, double size, string? fallbackName, double radius)
     {
         var frame = new Border
         {
